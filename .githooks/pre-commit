@@ -1,0 +1,37 @@
+#!/bin/sh
+# Blocks a commit on errors only. Formatting and credo findings are advisory.
+set -u
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+status=0
+
+staged=$(git diff --cached --name-only --diff-filter=ACM -- '*.ex' '*.exs')
+
+if [ -n "$staged" ]; then
+  args=""
+  for f in $staged; do
+    mkdir -p "$tmp/$(dirname "$f")"
+    git show ":$f" > "$tmp/$f"
+    args="$args $tmp/$f $f"
+  done
+
+  # shellcheck disable=SC2086
+  elixir -e '
+    System.argv()
+    |> Enum.chunk_every(2)
+    |> Enum.each(fn [tmp, name] ->
+      Code.string_to_quoted!(File.read!(tmp), file: name)
+    end)
+  ' $args || status=1
+fi
+
+mix compile || status=1
+
+mix format --check-formatted >/dev/null 2>&1 ||
+  echo "note: mix format would change files"
+mix credo --strict >/dev/null 2>&1 ||
+  echo "note: mix credo --strict reports issues"
+
+[ "$status" -eq 0 ] || echo "commit blocked: fix the errors above"
+exit "$status"

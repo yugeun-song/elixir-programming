@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          key: mix-${{ runner.os }}-${{ hashFiles('mix.lock') }}
+          restore-keys: mix-${{ runner.os }}-
+
+      # Errors: these fail the build.
+      - run: mix deps.get
+
+      - name: Compile
+        run: mix compile
+
+      - name: Every example runs
+        run: |
+          find examples -name '*.exs' -not -name '_*' | sort | while read -r f; do
+            echo "== $f"
+            mix run "$f" || exit 1
+          done
+
+      # Warnings: reported, never fail the build.
+      - name: Unused lock entries
+        continue-on-error: true
+        run: mix deps.unlock --check-unused
+
+      - name: Formatting
+        continue-on-error: true
+        run: mix format --check-formatted
+
+      - name: Static analysis
+        continue-on-error: true
+        run: mix credo --strict
